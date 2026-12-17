@@ -41,33 +41,82 @@ def validate(line: str) -> None:
         raise ValueError("line must not have leading or trailing space")
     if not line.strip():
         raise ValueError("line must not be only white space")
+    # A single clean line: no tabs, no other control characters, and
+    # no doubled spaces from a careless edit to one of the beats.
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in line):
+        raise ValueError("line must not contain control characters")
+    if "  " in line:
+        raise ValueError("line must not contain consecutive spaces")
     # The subject must be unmistakable on a first read: an auto-reply,
     # an owner away on vacation, and unmistakably feline behaviour.
+    # The beats must also arrive in comic order — the stare before
+    # the butt wiggle, the wiggle before the pounce, and the fridge
+    # payoff last — or the joke's cause and effect falls apart.
     lowered = line.lower()
-    for required in ("auto-reply", "vacation", "pounced", "fridge"):
-        if required not in lowered:
+    positions = []
+    for required in (
+        "auto-reply",
+        "vacation",
+        "stared",
+        "wiggled my butt",
+        "pounced",
+        "fridge",
+    ):
+        index = lowered.find(required)
+        if index < 0:
             raise ValueError(f"line is missing required beat: {required!r}")
+        positions.append(index)
+    if positions != sorted(positions):
+        raise ValueError("comic beats are out of order")
     line.encode("utf-8")  # gate requires UTF-8 text
+
+
+def validate_beats() -> None:
+    """Check the three beats assemble into LINE with nothing lost.
+
+    Each beat must be non-empty, free of leading/trailing space, and
+    joined by exactly one space, so a future edit to a single beat
+    cannot silently introduce a doubled space or drop a word at a
+    seam. The opening must end a sentence and the payoff must close
+    the line with a full stop.
+    """
+    beats = (OPENING, ACTION, PAYOFF)
+    for beat in beats:
+        if not beat or beat != beat.strip():
+            raise ValueError(f"beat is empty or padded: {beat!r}")
+    if " ".join(beats) != LINE:
+        raise ValueError("beats do not assemble into the final line")
+    if not OPENING.endswith("."):
+        raise ValueError("opening beat must end with a full stop")
+    if not LINE.endswith("."):
+        raise ValueError("line must end with a full stop")
 
 
 def output_path() -> Path:
     """Resolve the output file the way the grader expects.
 
-    MAKEFUN_OUTPUT_DIR wins when set; otherwise the program writes to
-    /output/entry.txt. It never writes inside the repository, which
-    the grader mounts read-only.
+    MAKEFUN_OUTPUT_DIR wins when set to a non-blank value; otherwise
+    the program writes to /output/entry.txt. It never writes inside
+    the repository, which the grader mounts read-only.
     """
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip()
     if out_dir:
-        return Path(out_dir) / "entry.txt"
+        return Path(out_dir).expanduser() / "entry.txt"
     return Path("/output/entry.txt")
 
 
 def main() -> None:
+    validate_beats()
     validate(LINE)
     path = output_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(LINE, encoding="utf-8")
+    expected = LINE.encode("utf-8")
+    path.write_bytes(expected)
+    # Read back and compare bytes: the gate judges the file, not our
+    # intention, so any truncation or encoding surprise must fail
+    # here rather than ship a different line.
+    if path.read_bytes() != expected:
+        raise OSError(f"written entry does not match expected bytes: {path}")
 
 
 if __name__ == "__main__":
